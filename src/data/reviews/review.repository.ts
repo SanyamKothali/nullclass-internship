@@ -420,6 +420,10 @@ export async function voteReview(
   review.score = total === 0 ? 0 : review.votes.up / total;
   review.wilsonScore = calculateWilsonScore(review.votes.up, review.votes.down);
 
+  const vectorClock = incrementClock(review.vectorClock || {}, getDeviceId());
+  review.vectorClock = vectorClock;
+  review.deviceId = getDeviceId();
+
   await saveReviewDB(review);
 
   emitReviewEvent({
@@ -432,7 +436,7 @@ export async function voteReview(
     type: "REVIEW_UPDATE",
     item: review,
     deviceId: getDeviceId(),
-    vectorClock
+    vectorClock,
   });
 
   if (typeof window !== "undefined") {

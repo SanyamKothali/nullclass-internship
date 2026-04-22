@@ -1,3 +1,4 @@
+import { NextRequest, NextResponse } from "next/server";
 import { getUserRateLimiter } from "@/lib/rate-limit/token-bucket";
 
 // Validates mock bearer token

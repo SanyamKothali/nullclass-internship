@@ -69,8 +69,8 @@ export function compareClocks(
 export interface SyncableItem {
   id: string | number;
   vectorClock?: VectorClock;
-  updatedAt?: number;
-  lastModified?: number; // legacy support
+  updatedAt?: number | null;
+  lastModified?: number | null; // legacy support
 }
 
 export function resolveConflict<T extends SyncableItem>(
