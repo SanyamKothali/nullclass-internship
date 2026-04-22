@@ -14,12 +14,14 @@ export default function TrailerModal({
     isOpen,
     onClose,
 }: TrailerModalProps) {
+    const previousFocusRef = useRef<HTMLElement | null>(null);
+    const modalRef = useRef<HTMLDivElement>(null);
     const closeButtonRef = useRef<HTMLButtonElement>(null);
 
     useEffect(() => {
-        // Focus management and Escape key listener
         if (isOpen) {
-            // Small timeout to ensure DOM is ready and prevent conflict with trigger click
+            previousFocusRef.current = document.activeElement as HTMLElement;
+            
             const timer = setTimeout(() => {
                 closeButtonRef.current?.focus();
             }, 50);
@@ -27,6 +29,29 @@ export default function TrailerModal({
             const handleKeyDown = (e: KeyboardEvent) => {
                 if (e.key === "Escape") {
                     onClose();
+                    return;
+                }
+
+                if (e.key === "Tab") {
+                    const focusableElements = modalRef.current?.querySelectorAll(
+                        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"]), iframe'
+                    );
+                    if (!focusableElements || focusableElements.length === 0) return;
+
+                    const firstElement = focusableElements[0] as HTMLElement;
+                    const lastElement = focusableElements[focusableElements.length - 1] as HTMLElement;
+
+                    if (e.shiftKey) { // Shift + Tab
+                        if (document.activeElement === firstElement) {
+                            lastElement.focus();
+                            e.preventDefault();
+                        }
+                    } else { // Tab
+                        if (document.activeElement === lastElement) {
+                            firstElement.focus();
+                            e.preventDefault();
+                        }
+                    }
                 }
             };
 
@@ -34,6 +59,7 @@ export default function TrailerModal({
             return () => {
                 window.removeEventListener("keydown", handleKeyDown);
                 clearTimeout(timer);
+                previousFocusRef.current?.focus();
             };
         }
     }, [isOpen, onClose]);
@@ -42,6 +68,7 @@ export default function TrailerModal({
 
     return (
         <div
+            ref={modalRef}
             role="dialog"
             aria-modal="true"
             aria-label="Movie Trailer"

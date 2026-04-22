@@ -13,8 +13,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   // Security policy check
-  const policyCheck = checkAPIPolicy(request, {
-    maxRequestsPerMinute: 60,
+  const policyCheck = await checkAPIPolicy(request, {
     requireAuth: false,
   });
 

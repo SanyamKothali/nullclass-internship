@@ -11,7 +11,7 @@ import { REVIEW_STORE } from "./review.db";
 import { containsProfanity } from "@/lib/moderation/profanity";
 import { emitReviewEvent } from "./review.events";
 import { queueOperationForSync } from "@/lib/watchlist/service-worker";
-// import { createVectorClock } from "../watchlist/watchlist.conflict"; 
+import { createVectorClock, incrementClock } from "../watchlist/watchlist.conflict"; 
 import { calculateWilsonScore } from "@/lib/reviews/wilsonScore";
 
 function getDeviceId() {
@@ -133,6 +133,8 @@ export async function createReview({
       createdAt: now, // Reset timestamp to now
       updatedAt: null, // Not edited
       deletedAt: null, // Not deleted
+      vectorClock: incrementClock(existing.vectorClock || {}, getDeviceId()),
+      deviceId: getDeviceId(),
     };
   } else {
     review = {
@@ -161,6 +163,8 @@ export async function createReview({
       createdAt: now,
       updatedAt: null,
       deletedAt: null,
+      vectorClock: createVectorClock(getDeviceId()),
+      deviceId: getDeviceId(),
     };
   }
 
@@ -176,7 +180,7 @@ export async function createReview({
     type: "REVIEW_ADD",
     item: review,
     deviceId: getDeviceId(),
-    vectorClock: {} // Mock
+    vectorClock: review.vectorClock
   });
 
   if (typeof window !== "undefined") {
@@ -236,6 +240,8 @@ export async function updateReview(
         ? "Inappropriate language"
         : review.moderation.hiddenReason,
     },
+    vectorClock: incrementClock(review.vectorClock || {}, getDeviceId()),
+    deviceId: getDeviceId(),
   };
 
   await saveReviewDB(updated);
@@ -250,7 +256,7 @@ export async function updateReview(
     type: "REVIEW_UPDATE",
     item: updated,
     deviceId: getDeviceId(),
-    vectorClock: {}
+    vectorClock: updated.vectorClock
   });
 
   if (typeof window !== "undefined") {
@@ -309,7 +315,10 @@ export async function deleteReview(
     throw new Error("You are not authorized to delete this review.");
   }
 
+  const vectorClock = incrementClock(review.vectorClock || {}, getDeviceId());
   review.deletedAt = Date.now();
+  review.vectorClock = vectorClock;
+  review.deviceId = getDeviceId();
 
   await saveReviewDB(review);
 
@@ -323,7 +332,7 @@ export async function deleteReview(
     type: "REVIEW_DELETE",
     itemId: reviewId,
     deviceId: getDeviceId(),
-    vectorClock: {}
+    vectorClock
   });
 
   if (typeof window !== "undefined") {
@@ -423,7 +432,7 @@ export async function voteReview(
     type: "REVIEW_UPDATE",
     item: review,
     deviceId: getDeviceId(),
-    vectorClock: {}
+    vectorClock
   });
 
   if (typeof window !== "undefined") {
@@ -461,4 +470,34 @@ export async function flagReview(
     movieId: review.movieId,
     reviewId,
   });
+}
+
+/**
+ * 🔄 MERGE (Read Path)
+ * Integrates remote reviews while resolving conflicts
+ */
+import { resolveConflict as resolveGenericConflict } from "../watchlist/watchlist.conflict";
+
+export async function mergeReview(remoteReview: Review) {
+  if (typeof window === "undefined") return;
+
+  const db = await getReviewDB();
+  const localReview = await db.get(REVIEW_STORE, remoteReview.id);
+
+  if (!localReview) {
+    await saveReviewDB(remoteReview);
+    return;
+  }
+
+  const winner = resolveGenericConflict(localReview, remoteReview);
+  if (winner === remoteReview) {
+    await saveReviewDB(remoteReview);
+    
+    // Notify UI of the update
+    emitReviewEvent({
+      type: "update",
+      movieId: remoteReview.movieId,
+      review: remoteReview,
+    });
+  }
 }

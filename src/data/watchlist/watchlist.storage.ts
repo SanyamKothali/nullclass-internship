@@ -124,3 +124,36 @@ export async function removeFromWatchlist(userId: string, movieId: string) {
     deviceId: getDeviceId()
   });
 }
+
+/**
+ * 🔄 MERGE (Read Path)
+ * Integrates remote items while resolving conflicts
+ */
+import { resolveConflict as resolveGenericConflict } from "./watchlist.conflict";
+
+export async function mergeWatchlistItem(remoteItem: WatchlistMovie) {
+  const store = await getStore("readwrite");
+  const localItems = await getWatchlist(remoteItem.userId);
+  const localItem = localItems.find(i => i.id === remoteItem.id);
+
+  if (!localItem) {
+    // New item, just save
+    await new Promise<void>((resolve, reject) => {
+      const req = store.put(remoteItem);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+    return;
+  }
+
+  // Conflict resolution
+  const winner = resolveGenericConflict(localItem, remoteItem);
+  
+  if (winner === remoteItem) {
+    await new Promise<void>((resolve, reject) => {
+      const req = store.put(remoteItem);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  }
+}

@@ -8,8 +8,8 @@ import { getLocaleFromHeaders, getActorName, getActorBiography, getAlternateName
 
 // ISR configuration - revalidate every hour, with stale-while-revalidate
 export const revalidate = 3600; // Revalidate every hour
-export const dynamic = "force-static";
 export const dynamicParams = true;
+export const runtime = "edge";
 
 export async function generateMetadata({
   params,
@@ -71,9 +71,8 @@ export default async function ActorLayout({
   let actor = null;
 
   // Fetch Actor Data
-  // Optimization: getActorById handles TMDB fetching, caching, and normalization internally.
-  // We use this single source of truth to ensure the Layout (Header) matches the sub-pages.
-  actor = await getActorById(actorId, { strict: false }); // Hero rendering doesn't need strict checks
+  // Optimization: skipAwards: true ensures the Hero renders instantly without waiting for OMDb.
+  actor = await getActorById(actorId, { strict: false, skipAwards: true }); 
 
 
   // Fallback
@@ -133,9 +132,8 @@ export default async function ActorLayout({
               src={actor.image || "/placeholder-actor.svg"}
               alt={localizedName || actor?.name || "Actor Background"}
               fill
-              priority
-              fetchPriority="high"
-              sizes="100vw"
+              // Removed priority to avoid competing with main profile image
+              sizes="(max-width: 1280px) 100vw, 1280px"
               className="object-cover object-top opacity-50 blur-3xl scale-125 saturate-150"
               quality={60}
             />

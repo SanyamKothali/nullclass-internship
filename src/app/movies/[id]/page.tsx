@@ -1,9 +1,11 @@
+import { Suspense } from "react";
 import Image from "next/image";
 import { notFound } from "next/navigation";
 import { tmdbService } from "@/lib/tmdb/tmdb.service";
 import { getMovieAwards } from "@/lib/omdb/omdb.service";
 import TrailerPlayer from "@/components/movies/TrailerPlayer";
 import MovieHero from "@/components/movies/MovieHero.client";
+import MovieAwards from "@/components/movies/MovieAwards";
 import OfflineBoundary from "@/components/system/OfflineBoundary";
 
 /* ---------------- FETCH ---------------- */
@@ -40,9 +42,7 @@ async function getMovie(id: string) {
         ? `${config.images.secure_base_url}original${movie.backdrop_path}`
         : (movie.poster_path ? `${config.images.secure_base_url}original${movie.poster_path}` : null),
       trailerKey: trailer?.key ?? "",
-      awards: movie.imdb_id
-        ? await getMovieAwards(movie.imdb_id).catch(() => "No awards information available.")
-        : "No awards information available.",
+      imdbId: movie.imdb_id || null, // Export ID for separate awards component
     };
   } catch (error) {
     console.error(`[MovieDebug] Failed to load movie ${id}:`, error);
@@ -75,6 +75,13 @@ export default async function MovieDetailsPage(props: {
 
         {/* ✅ HERO */}
         <MovieHero movie={movie} />
+
+        {/* ✅ AWARDS (Streaming) */}
+        {movie.imdbId && (
+          <Suspense fallback={<div className="h-20 animate-pulse bg-zinc-900 rounded-lg mt-8" />}>
+             <MovieAwards imdbId={movie.imdbId} />
+          </Suspense>
+        )}
       </>
     </OfflineBoundary>
   );

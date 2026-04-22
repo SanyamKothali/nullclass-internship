@@ -44,6 +44,8 @@ export type Review = {
   createdAt: number;
   updatedAt: number | null;
   deletedAt: number | null;
+  vectorClock?: Record<string, number>;
+  deviceId?: string;
 
   // Optional flag for seeded content
   isSeeded?: boolean;

@@ -1,5 +1,7 @@
 import { Suspense } from "react";
 
+export const runtime = "edge";
+
 export default async function MovieLayout({
   children,
   overview,

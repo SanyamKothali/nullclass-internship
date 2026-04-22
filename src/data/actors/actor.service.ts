@@ -3,6 +3,7 @@ import { Actor, FilmographyItem, ActorAward } from "../actors.types";
 import { getMovieAwards } from "@/lib/omdb/omdb.service";
 import { tmdbService } from "@/lib/tmdb/tmdb.service";
 import { revalidateTag } from "next/cache";
+import { perfLogger } from "@/lib/utils/perf-logger";
 
 export function getRevalidationTag(actorId: number): string {
   return `actor-${actorId}`;
@@ -15,11 +16,13 @@ export async function revalidateActor(actorId: number) {
 }
 
 export async function getActorById(id: number, options?: { strict?: boolean; skipAwards?: boolean; revalidate?: boolean }): Promise<Actor | null> {
-  try {
-    const [details, credits] = await Promise.all([
-      tmdbService.getActorDetails(id),
-      tmdbService.getActorCredits(id)
-    ]);
+  return perfLogger.measure(`getActorById-${id}`, async () => {
+    try {
+      const tag = getRevalidationTag(id);
+      const [details, credits] = await Promise.all([
+        tmdbService.getActorDetails(id, { tags: [tag] }),
+        tmdbService.getActorCredits(id, { tags: [tag] })
+      ]);
 
     console.log(`[ActorDebug] ID: ${id}, Details:`, JSON.stringify(details));
 
@@ -118,97 +121,98 @@ export async function getActorById(id: number, options?: { strict?: boolean; ski
     console.error(`[ActorDebug] CRITICAL ERROR fetching actor ${id}:`, error);
     return null;
   }
+  });
 }
 
 async function fetchActorAwards(movies: FilmographyItem[]): Promise<ActorAward[]> {
-  const awardsList: ActorAward[] = [];
-  const processedAwards = new Set<string>();
+  return perfLogger.measure(`fetchActorAwards-${movies.length}`, async () => {
+    const awardsList: ActorAward[] = [];
+    const processedAwards = new Set<string>();
 
-  // PARALLELIZE: Fetch all OMDb awards in parallel instead of sequentially
-  // We limit concurrency by only picking top 5 movies above.
-  const promises = movies.map(async (movie) => {
-    try {
-      const movieDetails = await tmdbService.getMovieExternalIds(movie.id);
-      if (!movieDetails?.imdb_id) return;
+    const promises = movies.map(async (movie) => {
+      try {
+        const movieDetails = await tmdbService.getMovieExternalIds(movie.id);
+        if (!movieDetails?.imdb_id) return;
 
-      const awardsStr = await getMovieAwards(movieDetails.imdb_id);
-      if (!awardsStr || awardsStr === "N/A" || awardsStr.includes("No awards")) return;
+        const awardsStr = await getMovieAwards(movieDetails.imdb_id);
+        if (!awardsStr || awardsStr === "N/A" || awardsStr.includes("No awards")) return;
 
-      return { movie, awardsStr };
-    } catch (e) {
-      return null;
-    }
-  });
-
-  const results = await Promise.all(promises);
-
-  for (const res of results) {
-    if (!res) continue;
-
-    const { movie, awardsStr: aStr } = res;
-    const mTitle = movie.title;
-    const mYear = movie.year;
-
-    const AWARD_KEYWORDS = [
-      { key: "Oscar", label: "Academy Awards" },
-      { key: "Golden Globe", label: "Golden Globe Awards" },
-      { key: "BAFTA", label: "BAFTA Awards" },
-      { key: "Emmy", label: "Primetime Emmy Awards" },
-      { key: "Cannes", label: "Cannes Film Festival" },
-      { key: "Venice", label: "Venice Film Festival" },
-      { key: "Berlin", label: "Berlin Film Festival" },
-      { key: "Saturn", label: "Saturn Awards" },
-      { key: "MTV", label: "MTV Movie Awards" },
-      { key: "Hong Kong", label: "Hong Kong Film Awards" },
-      { key: "Golden Horse", label: "Golden Horse Awards" },
-      { key: "Screen Actors Guild", label: "SAG Awards" },
-      { key: "Critics", label: "Critics Choice Awards" },
-      { key: "People's Choice", label: "People's Choice Awards" },
-      { key: "Teen Choice", label: "Teen Choice Awards" },
-      { key: "Annie", label: "Annie Awards" },
-    ];
-
-    let foundSpecific = false;
-    AWARD_KEYWORDS.forEach(({ key, label }) => {
-      if (aStr.includes(key)) {
-        foundSpecific = true;
-        const isWinText = aStr.match(new RegExp(`Won \\d+ ${key}`, 'i'));
-        const finalCategory = isWinText ? "Winner" : "Nominee";
-        const finalIsWin = !!isWinText;
-        const uniqueId = `${label}-${mYear}-${mTitle}`;
-        if (!processedAwards.has(uniqueId)) {
-          awardsList.push({
-            name: label,
-            category: finalCategory,
-            year: mYear,
-            film: mTitle,
-            isWinner: finalIsWin
-          });
-          processedAwards.add(uniqueId);
-        }
+        return { movie, awardsStr };
+      } catch (e) {
+        return null;
       }
     });
 
-    if (!foundSpecific) {
-      const winsMatch = aStr.match(/(\d+) win/i);
-      const nomsMatch = aStr.match(/(\d+) nomination/i);
-      const wins = winsMatch ? parseInt(winsMatch[1]) : 0;
-      const noms = nomsMatch ? parseInt(nomsMatch[1]) : 0;
+    const results = await Promise.all(promises);
 
-      if (wins > 0 || noms > 0) {
-        const summaryName = wins > 0 ? "International & Festival Awards" : "Award Nominations";
-        awardsList.push({
-          name: summaryName,
-          category: `${wins} Wins, ${noms} Nominations`,
-          year: mYear,
-          film: mTitle,
-          isWinner: wins > 0
-        });
+    for (const res of results) {
+      if (!res) continue;
+
+      const { movie, awardsStr: aStr } = res;
+      const mTitle = movie.title;
+      const mYear = movie.year;
+
+      const AWARD_KEYWORDS = [
+        { key: "Oscar", label: "Academy Awards" },
+        { key: "Golden Globe", label: "Golden Globe Awards" },
+        { key: "BAFTA", label: "BAFTA Awards" },
+        { key: "Emmy", label: "Primetime Emmy Awards" },
+        { key: "Cannes", label: "Cannes Film Festival" },
+        { key: "Venice", label: "Venice Film Festival" },
+        { key: "Berlin", label: "Berlin Film Festival" },
+        { key: "Saturn", label: "Saturn Awards" },
+        { key: "MTV", label: "MTV Movie Awards" },
+        { key: "Hong Kong", label: "Hong Kong Film Awards" },
+        { key: "Golden Horse", label: "Golden Horse Awards" },
+        { key: "Screen Actors Guild", label: "SAG Awards" },
+        { key: "Critics", label: "Critics Choice Awards" },
+        { key: "People's Choice", label: "People's Choice Awards" },
+        { key: "Teen Choice", label: "Teen Choice Awards" },
+        { key: "Annie", label: "Annie Awards" },
+      ];
+
+      let foundSpecific = false;
+      AWARD_KEYWORDS.forEach(({ key, label }) => {
+        if (aStr.includes(key)) {
+          foundSpecific = true;
+          const isWinText = aStr.match(new RegExp(`Won \\d+ ${key}`, 'i'));
+          const finalCategory = isWinText ? "Winner" : "Nominee";
+          const finalIsWin = !!isWinText;
+          const uniqueId = `${label}-${mYear}-${mTitle}`;
+          if (!processedAwards.has(uniqueId)) {
+            awardsList.push({
+              name: label,
+              category: finalCategory,
+              year: mYear,
+              film: mTitle,
+              isWinner: finalIsWin
+            });
+            processedAwards.add(uniqueId);
+          }
+        }
+      });
+
+      if (!foundSpecific) {
+        const winsMatch = aStr.match(/(\d+) win/i);
+        const nomsMatch = aStr.match(/(\d+) nomination/i);
+        const wins = winsMatch ? parseInt(winsMatch[1]) : 0;
+        const noms = nomsMatch ? parseInt(nomsMatch[1]) : 0;
+
+        if (wins > 0 || noms > 0) {
+          const summaryName = wins > 0 ? "International & Festival Awards" : "Award Nominations";
+          awardsList.push({
+            name: summaryName,
+            category: `${wins} Wins, ${noms} Nominations`,
+            year: mYear,
+            film: mTitle,
+            isWinner: wins > 0
+          });
+        }
       }
     }
-  }
 
-  return awardsList.sort((a, b) => b.year - a.year);
+    return awardsList.sort((a, b) => b.year - a.year);
+  });
 }
 
 export async function getActorFilmography(

@@ -1,26 +1,42 @@
-// Security rules/policy layer for API endpoints
+// Security rules/policy layer for API endpoints using Upstash Redis
 import { NextRequest } from "next/server";
+import { Ratelimit } from "@upstash/ratelimit";
+import { Redis } from "@upstash/redis";
 
 export interface APIPolicy {
-  maxRequestsPerMinute: number;
   allowedOrigins: string[];
   requireAuth: boolean;
-  rateLimitKey?: string;
 }
 
 const DEFAULT_POLICY: APIPolicy = {
-  maxRequestsPerMinute: 60,
   allowedOrigins: ["*"], // In production, specify actual origins
   requireAuth: false,
 };
 
-// Rate limiting store (in production, use Redis)
-const rateLimitStore = new Map<string, { count: number; resetAt: number }>();
+// Feature flag for Redis usage - allows fallback if Redis goes down
+const ENABLE_REDIS_RATE_LIMIT = process.env.ENABLE_REDIS_RATE_LIMIT !== "false";
 
-export function checkAPIPolicy(
+let redis: Redis | null = null;
+let ratelimit: Ratelimit | null = null;
+
+try {
+  if (ENABLE_REDIS_RATE_LIMIT && process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN) {
+    redis = Redis.fromEnv();
+    ratelimit = new Ratelimit({
+      redis,
+      limiter: Ratelimit.slidingWindow(60, "1 m"), // 60 requests per minute
+      analytics: true,
+      prefix: "@upstash/ratelimit",
+    });
+  }
+} catch (e) {
+  console.warn("[RateLimit] Failed to initialize Redis. Falling back to open access.");
+}
+
+export async function checkAPIPolicy(
   request: NextRequest,
   policy: Partial<APIPolicy> = {}
-): { allowed: boolean; reason?: string } {
+): Promise<{ allowed: boolean; reason?: string }> {
   const finalPolicy = { ...DEFAULT_POLICY, ...policy };
 
   // Check origin
@@ -39,24 +55,19 @@ export function checkAPIPolicy(
     }
   }
 
-  // Rate limiting
-  const clientId = getClientId(request);
-  const now = Date.now();
-  const record = rateLimitStore.get(clientId);
-
-  if (record) {
-    if (now > record.resetAt) {
-      // Reset window
-      rateLimitStore.set(clientId, { count: 1, resetAt: now + 60000 });
-    } else {
-      if (record.count >= finalPolicy.maxRequestsPerMinute) {
+  // Rate limiting via Upstash
+  if (ratelimit) {
+    try {
+      const clientId = getClientId(request);
+      const { success } = await ratelimit.limit(clientId);
+      if (!success) {
         return { allowed: false, reason: "Rate limit exceeded" };
       }
-      record.count++;
-      rateLimitStore.set(clientId, record);
+    } catch (e) {
+      // Fallback Strategy: If Redis lookup fails (network issue), allow the request
+      // We don't want to bring down the whole app if Redis is unreachable
+      console.warn("[RateLimit] Redis check failed, bypassing rate limit.");
     }
-  } else {
-    rateLimitStore.set(clientId, { count: 1, resetAt: now + 60000 });
   }
 
   return { allowed: true };
@@ -65,18 +76,8 @@ export function checkAPIPolicy(
 function getClientId(request: NextRequest): string {
   // Use IP address or API key
   const forwarded = request.headers.get("x-forwarded-for");
-  const ip = forwarded ? forwarded.split(",")[0].trim() : "unknown";
+  const ip = forwarded ? forwarded.split(",")[0].trim() : "127.0.0.1";
   // Fallback to API key if available
   const apiKey = request.headers.get("x-api-key");
   return apiKey || ip;
 }
-
-// Cleanup old rate limit records
-setInterval(() => {
-  const now = Date.now();
-  for (const [key, value] of rateLimitStore.entries()) {
-    if (now > value.resetAt + 60000) {
-      rateLimitStore.delete(key);
-    }
-  }
-}, 60000);

@@ -20,7 +20,7 @@ export default function MovieHero({ movie }: any) {
           alt={movie.title || "Movie Backdrop"}
           fill
           priority
-          sizes="100vw"
+          sizes="(max-width: 1280px) 100vw, 1280px"
           className="object-cover opacity-70"
         />
       ) : (

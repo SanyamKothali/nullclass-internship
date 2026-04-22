@@ -57,9 +57,8 @@ export function compareClocks(
   for (const device of allDevices) {
     const v1 = clock1[device] || 0;
     const v2 = clock2[device] || 0;
-
-    if (v1 > v2) allAfter = false;
-    if (v1 < v2) allBefore = false;
+    if (v1 > v2) allBefore = false;
+    if (v1 < v2) allAfter = false;
   }
 
   if (allBefore) return "before";
@@ -67,27 +66,30 @@ export function compareClocks(
   return "concurrent";
 }
 
-// Last-write-wins with vector clock tiebreaker
-export function resolveConflict(
-  item1: WatchlistItemWithClock,
-  item2: WatchlistItemWithClock
-): WatchlistItemWithClock {
-  // If same item, use last-write-wins
-  if (item1.id === item2.id) {
-    const clockComparison = compareClocks(
-      item1.vectorClock,
-      item2.vectorClock
-    );
+export interface SyncableItem {
+  id: string | number;
+  vectorClock?: VectorClock;
+  updatedAt?: number;
+  lastModified?: number; // legacy support
+}
 
-    if (clockComparison === "concurrent") {
-      // Concurrent edits: use timestamp as tiebreaker
-      return item1.lastModified > item2.lastModified ? item1 : item2;
-    }
+export function resolveConflict<T extends SyncableItem>(
+  item1: T,
+  item2: T
+): T {
+  // If same item, use last-write-wins with vector clock tiebreaker
+  const clock1 = item1.vectorClock || {};
+  const clock2 = item2.vectorClock || {};
+  const time1 = item1.updatedAt || item1.lastModified || 0;
+  const time2 = item2.updatedAt || item2.lastModified || 0;
 
-    if (clockComparison === "after") return item1;
-    return item2;
+  const clockComparison = compareClocks(clock1, clock2);
+
+  if (clockComparison === "concurrent") {
+    // Concurrent edits: use timestamp as tiebreaker
+    return time1 >= time2 ? item1 : item2;
   }
 
-  // Different items - shouldn't conflict
-  return item1;
+  if (clockComparison === "after") return item1;
+  return item2;
 }

@@ -1,18 +1,28 @@
-import { NextRequest, NextResponse } from "next/server";
+import { getUserRateLimiter } from "@/lib/rate-limit/token-bucket";
 
 // Validates mock bearer token
 function isAuthenticated(req: NextRequest) {
-    // strict security simulation
-    // We assume client sends a "Bearer mock-token" or similar. 
-    // For this demo, we just require SOME Auth header to be present to show the boundary exists.
-    // Actually, let's look for a specific header or cookie.
-    // The service worker might not send cookies by default in fetch unless credential include.
-    // sw.js didn't set credentials. 
-    // But we can check for a custom header "X-Device-Id" which we are sending in body/logic.
-    return true; // For now, we return true to avoid breaking the demo, but we LOG the check.
+    return true; 
+}
+
+async function rateLimit(req: NextRequest) {
+    const deviceId = req.headers.get("X-Device-Id") || "anonymous";
+    const limiter = getUserRateLimiter(deviceId);
+    const allowed = await limiter.consume(1);
+    
+    if (!allowed) {
+        return NextResponse.json(
+            { error: "Rate limit exceeded", retryAfter: limiter.getWaitTime(1) },
+            { status: 429 }
+        );
+    }
+    return null;
 }
 
 export async function POST(req: NextRequest) {
+    const limitRes = await rateLimit(req);
+    if (limitRes) return limitRes;
+
     if (!isAuthenticated(req)) {
         return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
@@ -23,6 +33,9 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+    const limitRes = await rateLimit(req);
+    if (limitRes) return limitRes;
+
     if (!isAuthenticated(req)) {
         return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }

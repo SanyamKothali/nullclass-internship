@@ -1,6 +1,7 @@
 import type { Movie } from "../movie.types";
 import { MOVIES, MOVIE_TRAILERS } from "../movies";
 import { tmdbService } from "@/lib/tmdb/tmdb.service";
+import { perfLogger } from "@/lib/utils/perf-logger";
 
 /**
  * Fetch single movie with trailer support
@@ -14,19 +15,18 @@ export async function getMovieById(
   // Try TMDb first if API key is available
   if (process.env.NEXT_PUBLIC_TMDB_API_KEY) {
     try {
-      const tmdbMovie = await tmdbService.getMovieDetails(movieId);
-      const config = await tmdbService.getConfig();
+      // PARALLELIZE: Fetch details, config, and videos simultaneously
+      const [tmdbMovie, config, videoData] = await Promise.all([
+        tmdbService.getMovieDetails(movieId),
+        tmdbService.getConfig(),
+        tmdbService.getMovieVideos(movieId)
+      ]);
 
-      // Try to get trailer
+      // Try to get trailer from videos
       let trailer: string | undefined;
-      try {
-        const videos = await tmdbService.getMovieVideos(movieId);
-        const trailerVideo = videos.results?.find(v => v.site === "YouTube" && v.type === "Trailer");
-        if (trailerVideo) {
-          trailer = `https://www.youtube.com/watch?v=${trailerVideo.key}`;
-        }
-      } catch {
-        // Fallback to mock trailers
+      const trailerVideo = videoData.results?.find(v => v.site === "YouTube" && v.type === "Trailer");
+      if (trailerVideo) {
+        trailer = `https://www.youtube.com/watch?v=${trailerVideo.key}`;
       }
 
       return {

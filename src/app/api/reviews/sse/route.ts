@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getUserRateLimiter } from "@/lib/rate-limit/token-bucket";
 
 // Simple in-memory emitter for demo purposes
 // In production, this would use Redis Pub/Sub
@@ -24,6 +25,12 @@ if (!(global as any).reviewEmitter) {
 }
 
 export async function GET(req: NextRequest) {
+    const deviceId = req.headers.get("X-Device-Id") || "anonymous";
+    const limiter = getUserRateLimiter(deviceId);
+    if (!(await limiter.consume(1))) {
+        return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
+    }
+
     const encoder = new TextEncoder();
 
     const stream = new ReadableStream({

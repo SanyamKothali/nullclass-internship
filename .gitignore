@@ -39,3 +39,26 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# AI Assistant Artifacts
+implementation_plan.md
+task.md
+walkthrough.md
+IMPLEMENTATION_*.md
+*_GUIDE.md
+OFFLINE_FIX.md
+OFFLINE_UX_COMPLETE.md
+SERVICE_WORKER_OFFLINE_SOLUTION.md
+
+# Logs and Debug
+*.log
+*.txt
+debug-rw.js
+debug_actor_placeholder.txt
+violations-actor.json
+
+# Testing Reports
+test-results/
+playwright-report/
+blob-report/
+/coverage/

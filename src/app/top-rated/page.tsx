@@ -1,48 +1,49 @@
 import { Suspense } from "react";
-
-import { MOVIES } from "@/data/movies";
-
-import Link from "next/link";
-import Image from "next/image";
-import MovieCard from "@/components/MovieCard";
+import { tmdbService } from "@/lib/tmdb/tmdb.service";
+import InfiniteMovieList from "@/components/movies/InfiniteMovieList.client";
 import OfflineBoundary from "@/components/system/OfflineBoundary";
+import { encodeCursor } from "@/lib/utils/pagination";
+
+// Edge Runtime: Enhanced TTFB for listing routes
+export const runtime = "edge";
 
 export default async function TopRatedPage() {
-  // Fetch from TMDb
-  const { tmdbService } = await import("@/lib/tmdb/tmdb.service");
-  const responses = await Promise.all([
+  // 1. Fetch Page 1 and Config on server
+  const [response, config] = await Promise.all([
     tmdbService.getTopRatedMovies(1),
-    tmdbService.getTopRatedMovies(2),
-    tmdbService.getTopRatedMovies(3),
+    tmdbService.getConfig()
   ]);
-  const config = await tmdbService.getConfig();
 
-  const allMovies = responses.flatMap(r => r.results);
-  const uniqueMovies = Array.from(new Map(allMovies.map(m => [m.id, m])).values());
+  if (!response || !response.results) {
+    return (
+      <div className="container mx-auto px-4 py-20 text-center text-muted-foreground">
+        <p className="text-lg">Unable to load movies at this time.</p>
+      </div>
+    );
+  }
 
-  const movies = uniqueMovies
-    .filter(m => m.poster_path && m.release_date && m.vote_count > 100)
-    .map(movie => ({
+  // 2. Format initialData
+  const initialData = {
+    items: response.results.map(movie => ({
       id: movie.id,
       title: movie.title,
-      overview: movie.overview,
-      releaseYear: new Date(movie.release_date).getFullYear(),
-      rating: movie.vote_average,
       posterUrl: movie.poster_path
         ? `${config.images.secure_base_url}w500${movie.poster_path}`
         : "/placeholder-movie.jpg",
-      backdropUrl: movie.backdrop_path
-        ? `${config.images.secure_base_url}w1280${movie.backdrop_path}`
-        : "/placeholder-backdrop.jpg",
-      runtime: 0,
-      cast: [],
-      genres: [],
-    }));
+      rating: movie.vote_average,
+      releaseYear: new Date(movie.release_date).getFullYear(),
+    })),
+    nextCursor: response.total_pages > 1 ? encodeCursor(2) : null,
+    totalItems: response.total_results,
+    totalPages: response.total_pages
+  };
 
   return (
     <OfflineBoundary>
       <div className="container mx-auto px-4 py-16">
-        <h1 className="text-4xl font-bold mb-8">Top Rated Movies</h1>
+        <h1 className="text-4xl font-bold mb-8 transition-colors hover:text-yellow-500 inline-block cursor-default">
+          Top Rated Movies
+        </h1>
 
         <Suspense
           fallback={
@@ -53,25 +54,7 @@ export default async function TopRatedPage() {
             </div>
           }
         >
-          <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-6">
-            {movies.map((movie) => (
-              <Link
-                key={movie.id}
-                href={`/movies/${movie.id}`}
-                className="block h-full"
-              >
-                <MovieCard
-                  id={movie.id}
-                  title={movie.title}
-                  rating={movie.rating}
-                  image={movie.posterUrl} // Use poster as main image for card
-                  posterUrl={movie.posterUrl}
-                  year={movie.releaseYear}
-                  genre={movie.genres}
-                />
-              </Link>
-            ))}
-          </div>
+          <InfiniteMovieList type="top_rated" initialData={initialData} />
         </Suspense>
       </div>
     </OfflineBoundary>

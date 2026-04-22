@@ -2,6 +2,7 @@
 import { retryWithBackoff } from "../cache/retry";
 import { createCircuitBreaker } from "../cache/circuit-breaker";
 import { coalesceRequest } from "../cache/request-coalesce";
+import { perfLogger } from "../utils/perf-logger";
 
 const TMDB_API_KEY = process.env.NEXT_PUBLIC_TMDB_API_KEY || "";
 const TMDB_BASE_URL = "https://api.themoviedb.org/3";
@@ -16,6 +17,11 @@ interface TMDBConfig {
     base_url: string;
     secure_base_url: string;
   };
+}
+
+interface InfiniteMovieListProps {
+  type: "popular" | "top_rated" | "upcoming";
+  initialData: TMDBResponse<TMDBMovie>;
 }
 
 interface TMDBMovie {
@@ -44,11 +50,15 @@ interface TMDBResponse<T> {
 }
 
 class TMDBService {
-  private async request<T>(
+  public async request<T>(
     endpoint: string,
     params?: Record<string, string>,
-    skipFallback = false
+    options?: { 
+      skipFallback?: boolean; 
+      tags?: string[]; 
+    }
   ): Promise<T> {
+    const skipFallback = options?.skipFallback || false;
     const url = new URL(`${TMDB_BASE_URL}${endpoint}`);
     url.searchParams.set("api_key", TMDB_API_KEY);
     url.searchParams.set("language", "en-US");
@@ -67,8 +77,10 @@ class TMDBService {
             },
             next: {
               revalidate: 3600, // Cache for 1 hour
+              tags: options?.tags,
             },
           });
+
 
           if (!response.ok) {
             if (response.status === 429) {
@@ -134,11 +146,13 @@ class TMDBService {
 
   async searchMovies(query: string, page = 1): Promise<TMDBResponse<TMDBMovie>> {
     const cacheKey = `tmdb-search-${query}-${page}`;
-    const data = await coalesceRequest(cacheKey, () =>
-      this.request<TMDBResponse<TMDBMovie>>("/search/movie", {
-        query,
-        page: page.toString(),
-      })
+    const data = await perfLogger.measure(cacheKey, () =>
+      coalesceRequest(cacheKey, () =>
+        this.request<TMDBResponse<TMDBMovie>>("/search/movie", {
+          query,
+          page: page.toString(),
+        })
+      )
     );
     if (data && data.results) {
       data.results = data.results.filter(this.isValidMovie);
@@ -148,10 +162,15 @@ class TMDBService {
     return data;
   }
 
-  async getMovieDetails(movieId: number): Promise<TMDBMovie> {
+  async getMovieDetails(movieId: number, options?: { tags?: string[] }): Promise<TMDBMovie> {
     const cacheKey = `tmdb-movie-${movieId}`;
-    const movie = await coalesceRequest(cacheKey, () =>
-      this.request<TMDBMovie>(`/movie/${movieId}`, undefined, true)
+    const movie = await perfLogger.measure(cacheKey, () =>
+      coalesceRequest(cacheKey, () =>
+        this.request<TMDBMovie>(`/movie/${movieId}`, undefined, { 
+          skipFallback: true, 
+          ...options 
+        })
+      )
     );
 
     if (!this.isValidMovie(movie)) {
@@ -165,10 +184,12 @@ class TMDBService {
 
   async getPopularMovies(page = 1): Promise<TMDBResponse<TMDBMovie>> {
     const cacheKey = `tmdb-popular-${page}`;
-    const data = await coalesceRequest(cacheKey, () =>
-      this.request<TMDBResponse<TMDBMovie>>("/movie/popular", {
-        page: page.toString(),
-      }, true)
+    const data = await perfLogger.measure(cacheKey, () =>
+      coalesceRequest(cacheKey, () =>
+        this.request<TMDBResponse<TMDBMovie>>("/movie/popular", {
+          page: page.toString(),
+        }, { skipFallback: true })
+      )
     );
     if (data && data.results) {
       data.results = data.results.filter(this.isValidMovie);
@@ -183,7 +204,7 @@ class TMDBService {
     const data = await coalesceRequest(cacheKey, () =>
       this.request<TMDBResponse<TMDBMovie>>("/movie/top_rated", {
         page: page.toString(),
-      }, true)
+      }, { skipFallback: true })
     );
     if (data && data.results) {
       data.results = data.results.filter(this.isValidMovie);
@@ -217,7 +238,13 @@ class TMDBService {
   private configCache: TMDBConfig | null = null;
   async getConfig(): Promise<TMDBConfig> {
     if (this.configCache) return this.configCache;
-    this.configCache = await this.request<TMDBConfig>("/configuration");
+    
+    // Coalesce config request to avoid redundant fetches during parallel bursts
+    this.configCache = await perfLogger.measure("tmdb-config", () => 
+      coalesceRequest("tmdb-config", () => 
+        this.request<TMDBConfig>("/configuration")
+      )
+    );
     return this.configCache;
   }
 
@@ -261,24 +288,30 @@ class TMDBService {
     return data;
   }
 
-  async getMovieCredits(movieId: number): Promise<{ cast: any[]; crew: any[] }> {
+  async getMovieCredits(movieId: number, options?: { tags?: string[] }): Promise<{ cast: any[]; crew: any[] }> {
     const cacheKey = `tmdb-credits-${movieId}`;
     return coalesceRequest(cacheKey, () =>
-      this.request<{ cast: any[]; crew: any[] }>(`/movie/${movieId}/credits`, undefined, true)
+      this.request<{ cast: any[]; crew: any[] }>(`/movie/${movieId}/credits`, undefined, { 
+        skipFallback: true,
+        ...options
+      })
     );
   }
 
-  async getActorDetails(actorId: number): Promise<any> {
+  async getActorDetails(actorId: number, options?: { tags?: string[] }): Promise<any> {
     const cacheKey = `tmdb-actor-${actorId}`;
     return coalesceRequest(cacheKey, () =>
-      this.request<any>(`/person/${actorId}`, { append_to_response: "external_ids" }, true)
+      this.request<any>(`/person/${actorId}`, { append_to_response: "external_ids" }, { 
+        skipFallback: true,
+        ...options
+      })
     );
   }
 
-  async getActorCredits(actorId: number): Promise<{ cast: any[] }> {
+  async getActorCredits(actorId: number, options?: { tags?: string[] }): Promise<{ cast: any[] }> {
     const cacheKey = `tmdb-actor-credits-${actorId}`;
     return coalesceRequest(cacheKey, () =>
-      this.request<{ cast: any[] }>(`/person/${actorId}/movie_credits`)
+      this.request<{ cast: any[] }>(`/person/${actorId}/movie_credits`, undefined, options)
     );
   }
 
@@ -292,7 +325,7 @@ class TMDBService {
           "primary_release_date.gte": "2026-03-01",
           sort_by: "popularity.desc",
           "vote_count.gte": "0", // Include unreleased with anticipation
-        }, true)
+        }, { skipFallback: true })
       )
     );
 
@@ -305,15 +338,15 @@ class TMDBService {
           "primary_release_date.gte": "2026-03-01",
           with_origin_country: "IN",
           sort_by: "popularity.desc",
-        }, true)
+        }, { skipFallback: true })
       )
     );
 
     const [globalResults, indianResults] = await Promise.all([globalPromise, indianPromise]);
 
     const allMovies = [
-      ...globalResults.flatMap((r) => r.results),
-      ...indianResults.flatMap((r) => r.results),
+      ...(globalResults || []).flatMap((r) => (r && r.results) ? r.results : []),
+      ...(indianResults || []).flatMap((r) => (r && r.results) ? r.results : []),
     ].filter((r) => r && r.id); // Basic filter
 
     // Deduplicate by ID
@@ -348,7 +381,7 @@ class TMDBService {
     return coalesceRequest(cacheKey, () =>
       this.request<TMDBResponse<any>>("/person/popular", {
         page: page.toString(),
-      }, true) // Skip fallback to allow error boundary to catch offline errors
+      }, { skipFallback: true })
     );
   }
 
@@ -394,6 +427,8 @@ export const tmdbService = new TMDBService();
 export type { TMDBMovie, TMDBResponse };
 
 // Export convenience functions
+
+
 export async function getMovieTrailers(movieId: number): Promise<string[]> {
   try {
     const videos = await tmdbService.getMovieVideos(movieId);
@@ -417,7 +452,6 @@ export async function getSimilarMovies(movieId: number): Promise<Array<{ id: num
   try {
     const response = await tmdbService.getSimilarMovies(movieId);
     const config = await tmdbService.getConfig();
-
     return response.results.map(movie => ({
       id: movie.id,
       title: movie.title,

@@ -1,55 +1,59 @@
 import { Suspense } from "react";
-import Image from "next/image";
-import Link from "next/link";
 import { tmdbService } from "@/lib/tmdb/tmdb.service";
-import MovieCard from "@/components/MovieCard";
+import InfiniteMovieList from "@/components/movies/InfiniteMovieList.client";
 import OfflineBoundary from "@/components/system/OfflineBoundary";
+import { encodeCursor } from "@/lib/utils/pagination";
+
+// Edge Runtime: Fast streaming for upcoming release lists
+export const runtime = "edge";
 
 export default async function ComingSoonPage() {
-  // Fetch upcoming movies from TMDb using centralized logic
-  const { getComingSoonMovies } = await import("@/lib/tmdb/tmdb.service");
-  const movies = await getComingSoonMovies();
+  // 1. Fetch Page 1 and Config on server
+  const [response, config] = await Promise.all([
+    tmdbService.request<any>("/movie/upcoming", { page: "1" }),
+    tmdbService.getConfig()
+  ]);
+
+  if (!response || !response.results) {
+    return (
+      <div className="container mx-auto px-4 py-20 text-center text-muted-foreground">
+        <p className="text-lg text-zinc-400">Unable to load upcoming movies at this time.</p>
+      </div>
+    );
+  }
+
+  // 2. Format initialData
+  const initialData = {
+    items: response.results.map((movie: any) => ({
+      id: movie.id,
+      title: movie.title,
+      posterUrl: movie.poster_path
+        ? `${config.images.secure_base_url}w500${movie.poster_path}`
+        : "/placeholder-movie.jpg",
+      rating: movie.vote_average,
+      releaseYear: movie.release_date ? new Date(movie.release_date).getFullYear() : 0,
+    })),
+    nextCursor: response.total_pages > 1 ? encodeCursor(2) : null,
+    totalItems: response.total_results,
+    totalPages: response.total_pages
+  };
 
   return (
     <OfflineBoundary>
       <div className="container mx-auto px-4 py-16">
         <h1 className="text-4xl font-bold mb-8">Coming Soon</h1>
 
-        {movies.length === 0 ? (
-          <p className="text-zinc-400">
-            No upcoming movies available at the moment.
-          </p>
-        ) : (
-          <Suspense
-            fallback={
-              <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-6">
-                {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((i) => (
-                  <div key={i} className="h-96 bg-zinc-900/60 rounded-lg animate-pulse" />
-                ))}
-              </div>
-            }
-          >
+        <Suspense
+          fallback={
             <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-6">
-              {movies.map((movie) => (
-                <Link
-                  key={movie.id}
-                  href={`/movies/${movie.id}`}
-                  className="block h-full"
-                >
-                  <MovieCard
-                    id={movie.id}
-                    title={movie.title}
-                    rating={movie.rating}
-                    image={movie.posterUrl}
-                    posterUrl={movie.posterUrl}
-                    year={movie.releaseYear}
-                    genre={[]} // No genre data available for coming soon listing
-                  />
-                </Link>
+              {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((i) => (
+                <div key={i} className="h-96 bg-zinc-900/60 rounded-lg animate-pulse" />
               ))}
             </div>
-          </Suspense>
-        )}
+          }
+        >
+          <InfiniteMovieList type="upcoming" initialData={initialData} />
+        </Suspense>
       </div>
     </OfflineBoundary>
   );

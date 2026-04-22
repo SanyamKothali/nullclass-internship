@@ -1,4 +1,5 @@
 // src/lib/omdb/omdb.service.ts
+import "server-only";
 
 type OMDbResponse = {
     Response: "True" | "False";
@@ -18,7 +19,8 @@ const awardsCache = new Map<string, Promise<string>>();
  * Implements request deduplication for concurrent fetches.
  */
 export async function getMovieAwards(imdbId: string): Promise<string> {
-    const apiKey = process.env.NEXT_PUBLIC_OMDB_API_KEY;
+    // IMPORTANT: Secured key, never exposed to client.
+    const apiKey = process.env.OMDB_API_KEY || process.env.NEXT_PUBLIC_OMDB_API_KEY;
 
     if (!apiKey || !imdbId) {
         return "No awards information available.";

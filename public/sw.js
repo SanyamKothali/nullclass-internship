@@ -41,7 +41,7 @@ async function syncWatchlist() {
   try {
     // Get pending operations from IndexedDB
     const db = await openSyncQueueDB();
-    const pendingOps = await getPendingOperations(db);
+    const pendingOps = (await getPendingOperations(db)).filter(op => op.status !== "failed");
 
     if (pendingOps.length === 0) {
       return;
@@ -52,8 +52,9 @@ async function syncWatchlist() {
       try {
         // Check retry limit
         if (op.retryCount >= MAX_RETRIES) {
-          console.warn(`[SW] Operation ${op.id} exceeded max retries, dropping`, op);
-          await removeOperation(db, op.id);
+          console.warn(`[SW] Operation ${op.id} exceeded max retries, marking as failed`, op);
+          op.status = "failed";
+          await updateOperation(db, op);
           continue;
         }
 

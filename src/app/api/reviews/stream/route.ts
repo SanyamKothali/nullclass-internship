@@ -1,10 +1,17 @@
 import { createReviewStream } from "@/data/reviews/review.stream";
 import { NextRequest, NextResponse } from "next/server";
+import { getUserRateLimiter } from "@/lib/rate-limit/token-bucket";
 
 // Edge Runtime: Safe because this is a readonly stream using standard Web APIs
 export const runtime = "edge";
 
 export async function GET(request: NextRequest) {
+  const deviceId = request.headers.get("X-Device-Id") || "anonymous";
+  const limiter = getUserRateLimiter(deviceId);
+  if (!(await limiter.consume(1))) {
+      return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
+  }
+
   const { searchParams } = new URL(request.url);
   const movieId = Number(searchParams.get("movieId"));
 
