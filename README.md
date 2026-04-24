@@ -1,6 +1,6 @@
 # MovieVerse — IMDB-Style Movie Platform
 
-Live Demo https://https://nullclass-internship-xi.vercel.app/
+Live Demo https://nullclass-internship-xi.vercel.app/
 
 MovieVerse is a modern, production-ready movie discovery platform built with **Next.js App Router**.  
 It focuses on **performance, accessibility, offline resilience, and real-world UX patterns** expected in professional front-end and full-stack applications.
