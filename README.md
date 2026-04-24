@@ -96,8 +96,7 @@ It focuses on **performance, accessibility, offline resilience, and real-world U
 
 ```bash
 # Clone repository
-git clone https://github.com/SanketLohar/nullclass-imdb-internship.git
-
+git clone https://github.com/SanyamKothali/nullclass-internship
 # Install dependencies
 npm install
 
